@@ -21,7 +21,7 @@ from aiogram.types import (
 
 from app.config import BRAND_NAME, Settings
 from app.services.jobs import JobManager
-from app.services.restart_dedup import claim_restart_update
+from app.services.restart_dedup import claim_restart_update, release_restart_update
 from app.services.restart import (
     MODE_DEPLOY,
     clear_restart_reason,
@@ -321,6 +321,7 @@ async def restart_handler(
 
     mode = restart_mode()
     if mode is None:
+        release_restart_update(update_key, dedup_path)
         await message.reply(
             "Owner restart is not configured for this process. Set "
             "<code>RENDER_DEPLOY_HOOK_URL</code> on Render, or use the hosting "
@@ -332,6 +333,7 @@ async def restart_handler(
     if mode == MODE_DEPLOY:
         if not await trigger_deploy():
             clear_restart_reason()
+            release_restart_update(update_key, dedup_path)
             await message.reply(
                 "❌ <b>Restart was not started.</b>\n\n"
                 "Render rejected the deploy hook or it is no longer valid. "
@@ -348,12 +350,24 @@ async def restart_handler(
         return
 
     write_restart_reason(reason)
-    await message.reply(
-        f"🔄 <b>Restarting {escape(BRAND_NAME)}…</b>\n\n"
-        f"<b>Reason:</b> <i>{escape(reason)}</i>\n\n"
-        "The service will reconnect in a few seconds."
-    )
-    schedule_restart()
+    started = schedule_restart()
+    if not started:
+        release_restart_update(update_key, dedup_path)
+        await message.reply(
+            f"🔄 <b>Restarting {escape(BRAND_NAME)}…</b>\n\n"
+            f"<b>Reason:</b> <i>{escape(reason)}</i>\n\n"
+            "The restart could not be started; please try again."
+        )
+        return
+    try:
+        await message.reply(
+            f"🔄 <b>Restarting {escape(BRAND_NAME)}…</b>\n\n"
+            f"<b>Reason:</b> <i>{escape(reason)}</i>\n\n"
+            "The service will reconnect in a few seconds."
+        )
+    except Exception:
+        # Restart already scheduled; keep the durable claim to avoid duplicates.
+        pass
 
 
 @router.callback_query(F.data == "usage:refresh")

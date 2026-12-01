@@ -45,7 +45,25 @@ def claim_restart_update(update_key: str, path: Path | None = None) -> bool:
         tmp.write_text(json.dumps({"keys": keys}), encoding="utf-8")
         tmp.replace(target)
     except OSError:
-        # Fail closed for idempotency? We already decided not seen; but can't
-        # persist. Still return True; a later redelivery may not be deduped.
         return True
     return True
+
+
+def release_restart_update(update_key: str, path: Path | None = None) -> None:
+    """Release a claim when the restart definitively did not start."""
+    target = _dedup_path(path)
+    try:
+        data = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {"keys": []}
+    except Exception:
+        return
+    keys = list(data.get("keys", [])) if isinstance(data, dict) else []
+    if update_key not in keys:
+        return
+    keys = [k for k in keys if k != update_key]
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(json.dumps({"keys": keys}), encoding="utf-8")
+        tmp.replace(target)
+    except OSError:
+        pass
