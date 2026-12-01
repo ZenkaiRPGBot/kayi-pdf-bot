@@ -13,6 +13,10 @@ change is needed; **keep PDF Bot in its existing separate Render workspace/accou
    - Classic PAT: create a token with `repo` **and `workflow`** scopes at
      `https://github.com/settings/tokens`, then set it as your git credential or
      `GH_TOKEN`. Do not paste the token into chat or commit it.
+   - **If you set `GH_TOKEN`, run `gh auth setup-git --hostname github.com`**
+     (or install a git credential helper) and use an **HTTPS** remote for the
+     push; `GH_TOKEN` alone does not rewrite an existing git credential.
+     Keep direct Git-credential installation as the alternative.
    - Fine-grained PAT: grant repository `Contents: Read and write` **and**
      `Workflows: Read and write`.
 2. **Copy the template** in your clone:

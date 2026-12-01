@@ -286,12 +286,11 @@ class TelegramRuntime:
             if not self.ready or self._stopping.is_set():
                 return
             if self.settings.webhook_auto_set and self.settings.public_base_url:
-                for _ in range(120):
-                    if self.webhook_registered or self._stopping.is_set():
-                        break
+                # Wait until registration or shutdown; a late recovery must not
+                # permanently lose the startup notification.
+                while not self.webhook_registered and not self._stopping.is_set():
                     await asyncio.sleep(0.5)
-                if not self.webhook_registered:
-                    log.warning("Restart notification deferred: webhook not registered yet")
+                if self._stopping.is_set():
                     return
             await self.restart_notifier.notify_once(recovery_errors=0)
         except asyncio.CancelledError:

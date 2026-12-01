@@ -312,7 +312,11 @@ async def restart_handler(
     # must not trigger another deploy/restart.
     chat_id = message.chat.id if message.chat else 0
     update_key = f"restart:{chat_id}:{message.message_id}"
-    if not claim_restart_update(update_key, settings.temp_root / "restart_dedup.json"):
+    # Honor RESTART_DEDUP_PATH for persistent disk; settings.temp_root only
+    # when the env override is unset.
+    env_dedup = os.getenv("RESTART_DEDUP_PATH", "").strip()
+    dedup_path = Path(env_dedup) if env_dedup else (settings.temp_root / "restart_dedup.json")
+    if not claim_restart_update(update_key, dedup_path):
         return
 
     mode = restart_mode()
