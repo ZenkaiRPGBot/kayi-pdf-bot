@@ -72,6 +72,19 @@ def create_app(
                 {"status": "unavailable", "service": APP_NAME},
                 status_code=503,
             )
+        # When webhook auto-set is enabled, require webhook registration for readiness.
+        # This prevents the service from reporting healthy while the webhook is still
+        # being registered or has failed permanently.
+        settings = getattr(request.app.state, "settings", None)
+        if settings and settings.webhook_auto_set and not instance.webhook_registered:
+            return JSONResponse(
+                {
+                    "status": "degraded",
+                    "service": APP_NAME,
+                    "reason": "webhook_registration_pending",
+                },
+                status_code=503,
+            )
         return JSONResponse(instance.health(), status_code=200)
 
     @app.post(settings.webhook_path)

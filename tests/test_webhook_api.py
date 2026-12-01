@@ -22,6 +22,7 @@ class FakeRuntime:
     ) -> None:
         self.status = status
         self.ready = ready
+        self.webhook_registered = True
         self.started = False
         self.stopped = False
         self.payloads: list[object] = []

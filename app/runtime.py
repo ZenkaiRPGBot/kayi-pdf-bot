@@ -83,8 +83,8 @@ class TelegramRuntime:
             if not ping_url:
                 render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip()
                 if render_url:
-                    ping_url = render_url.rstrip("/") + "/ping"
-                    log.info("PING_URL was empty; using RENDER_EXTERNAL_URL fallback")
+                    ping_url = render_url.rstrip("/") + "/health"
+                    log.info("PING_URL was empty; using RENDER_EXTERNAL_URL fallback with /health")
             if ping_url:
                 self.settings = self.settings.with_ping_url(ping_url) if hasattr(self.settings, "with_ping_url") else self.settings
                 self._ping_url = ping_url
