@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
 import time
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import Update
@@ -22,6 +26,41 @@ log = get_logger(__name__)
 _ALLOWED_UPDATES = ["message", "callback_query"]
 _WEBHOOK_RETRY_MAX = 300.0
 _WEBHOOK_RETRY_START = 30.0
+_WEBHOOK_CHECK_INTERVAL = 300.0
+_SELF_PING_RESTART_DELAY = 5.0
+
+
+def _detect_commit() -> str:
+    """Return the deployed commit when Render provides it, else local HEAD."""
+    for name in ("RENDER_GIT_COMMIT", "GIT_COMMIT", "SOURCE_VERSION"):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value[:12]
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.dirname(__file__)),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+def _valid_ping_url(url: str) -> bool:
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _iso(timestamp: float | None) -> str | None:
+    if not timestamp:
+        return None
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
 
 
 class TelegramRuntime:
@@ -43,6 +82,21 @@ class TelegramRuntime:
         self._update_semaphore = asyncio.Semaphore(settings.max_concurrent_updates)
         self._update_tasks: set[asyncio.Task[Any]] = set()
         self._background: list[asyncio.Task[Any]] = []
+
+        self._commit = _detect_commit()
+        self._ping_url = ""
+        self._ping_configured = False
+        self._ping_task: asyncio.Task[Any] | None = None
+        self._ping_restarts = 0
+        self._ping_attempts = 0
+        self._ping_successes = 0
+        self._ping_failures = 0
+        self._last_ping_at: float | None = None
+        self._last_ping_status: int | None = None
+        self._last_ping_error = ""
+
+        self._webhook_last_checked_at: float | None = None
+        self._webhook_last_error = ""
 
     async def start(self) -> None:
         if not self.settings.bot_token:
@@ -73,7 +127,8 @@ class TelegramRuntime:
         if self.settings.webhook_auto_set and self.settings.public_base_url:
             self._background.append(
                 asyncio.create_task(
-                    self._register_webhook_loop(), name="kayi-webhook-register"
+                    self._webhook_maintenance_loop(),
+                    name="kayi-webhook-maintenance",
                 )
             )
         elif self.settings.webhook_auto_set:
@@ -85,14 +140,32 @@ class TelegramRuntime:
                 if render_url:
                     ping_url = render_url.rstrip("/") + "/health"
                     log.info("PING_URL was empty; using RENDER_EXTERNAL_URL fallback with /health")
-            if ping_url:
-                self.settings = self.settings.with_ping_url(ping_url) if hasattr(self.settings, "with_ping_url") else self.settings
+            if _valid_ping_url(ping_url):
+                self.settings = (
+                    self.settings.with_ping_url(ping_url)
+                    if hasattr(self.settings, "with_ping_url")
+                    else self.settings
+                )
                 self._ping_url = ping_url
+                self._ping_configured = True
+                log.info(
+                    "Self-ping enabled: %s every %.0fs",
+                    ping_url,
+                    self.settings.self_ping_interval,
+                )
                 self._background.append(
-                    asyncio.create_task(self._self_ping_loop(), name="kayi-self-ping")
+                    asyncio.create_task(
+                        self._self_ping_supervisor(), name="kayi-self-ping"
+                    )
                 )
             else:
-                log.warning("ENABLE_SELF_PING is true but PING_URL and RENDER_EXTERNAL_URL are empty")
+                self._last_ping_error = "invalid_or_missing_ping_url"
+                log.warning(
+                    "Self-ping is enabled but PING_URL/RENDER_EXTERNAL_URL is not a valid HTTP URL: %r",
+                    ping_url,
+                )
+        else:
+            log.info("Self-ping is disabled by configuration")
         log.info(
             "Kayi PDF Bot runtime started (queue=%d, active_jobs=%d)",
             self.ingress.capacity,
@@ -134,12 +207,34 @@ class TelegramRuntime:
         return self.ingress.ingest(payload)
 
     def health(self) -> dict[str, Any]:
+        ping_task_alive = bool(self._ping_task and not self._ping_task.done())
         return {
             "status": "ok" if self.ready else "starting",
             "service": APP_NAME,
             "version": APP_VERSION,
+            "commit": self._commit,
             "uptime_seconds": int(max(0, time.monotonic() - self.started_at)),
             "webhook_registered": self.webhook_registered,
+            "webhook": {
+                "url": self.settings.webhook_url,
+                "registered": self.webhook_registered,
+                "last_checked_at": _iso(self._webhook_last_checked_at),
+                "last_error": self._webhook_last_error,
+            },
+            "self_ping": {
+                "enabled": self.settings.enable_self_ping,
+                "configured": self._ping_configured,
+                "url": self._ping_url,
+                "task_alive": ping_task_alive,
+                "restarts": self._ping_restarts,
+                "attempts": self._ping_attempts,
+                "successes": self._ping_successes,
+                "failures": self._ping_failures,
+                "last_attempt_at": _iso(self._last_ping_at),
+                "last_status": self._last_ping_status,
+                "last_error": self._last_ping_error,
+                "interval_seconds": self.settings.self_ping_interval,
+            },
             "queue": {
                 "size": self.ingress.size,
                 "capacity": self.ingress.capacity,
@@ -219,35 +314,99 @@ class TelegramRuntime:
             except Exception as exc:
                 log.warning("Workspace cleanup failed: %s", type(exc).__name__)
 
-    async def _register_webhook_loop(self) -> None:
-        if not self.settings.webhook_url or not self.settings.webhook_secret:
+    async def _webhook_maintenance_loop(self) -> None:
+        """Register the webhook and keep it registered.
+
+        Initial failures are retried with backoff. After success the webhook is
+        audited periodically so a Telegram-side removal or URL drift is corrected
+        without waiting for a process restart.
+        """
+        expected_url = self.settings.webhook_url
+        if not expected_url or not self.settings.webhook_secret:
             log.warning("Webhook URL or secret is not configured; registration skipped")
             return
         delay = _WEBHOOK_RETRY_START
+        initialized = False
         while not self._stopping.is_set():
             try:
-                await self.bot.set_webhook(
-                    url=self.settings.webhook_url,
-                    secret_token=self.settings.webhook_secret,
-                    allowed_updates=_ALLOWED_UPDATES,
-                    drop_pending_updates=self.settings.drop_pending_updates,
-                )
-                self.webhook_registered = True
-                log.info("Telegram webhook registered")
-                return
+                if not initialized:
+                    await self.bot.set_webhook(
+                        url=expected_url,
+                        secret_token=self.settings.webhook_secret,
+                        allowed_updates=_ALLOWED_UPDATES,
+                        drop_pending_updates=self.settings.drop_pending_updates,
+                    )
+                    initialized = True
+                    self.webhook_registered = True
+                    self._webhook_last_error = ""
+                    log.info("Telegram webhook registered")
+                else:
+                    info = await self.bot.get_webhook_info()
+                    self._webhook_last_checked_at = time.time()
+                    if info.last_error_message:
+                        self._webhook_last_error = info.last_error_message
+                    if info.url != expected_url:
+                        # Clear readiness before the repair attempt: if Telegram
+                        # keeps rejecting the repair, /ready must not stay 200.
+                        self.webhook_registered = False
+                        log.warning(
+                            "Telegram webhook URL drifted (expected %s, got %s); re-registering",
+                            expected_url,
+                            info.url or "<empty>",
+                        )
+                        await self.bot.set_webhook(
+                            url=expected_url,
+                            secret_token=self.settings.webhook_secret,
+                            allowed_updates=_ALLOWED_UPDATES,
+                            drop_pending_updates=False,
+                        )
+                        self.webhook_registered = True
+                        self._webhook_last_error = ""
+                    else:
+                        # Telegram already has the expected URL. This restores
+                        # readiness after a repair whose response was lost.
+                        self.webhook_registered = True
+                delay = _WEBHOOK_CHECK_INTERVAL
             except asyncio.CancelledError:
                 return
             except Exception as exc:
+                self._webhook_last_error = f"{type(exc).__name__}: {exc}"
                 log.warning(
-                    "Webhook registration failed (%s); retrying in %.0fs",
+                    "Webhook maintenance failed (%s); retrying in %.0fs",
                     type(exc).__name__,
                     delay,
                 )
-                try:
-                    await asyncio.sleep(delay)
-                except asyncio.CancelledError:
-                    return
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+            if not self.webhook_registered:
                 delay = min(delay * 2, _WEBHOOK_RETRY_MAX)
+
+    async def _self_ping_supervisor(self) -> None:
+        """Keep the self-ping loop running even if it exits unexpectedly."""
+        while not self._stopping.is_set():
+            self._ping_task = asyncio.create_task(
+                self._self_ping_loop(), name="kayi-self-ping-worker"
+            )
+            try:
+                await self._ping_task
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                self._last_ping_error = f"supervisor: {type(exc).__name__}"
+                log.warning("Self-ping task crashed: %s", type(exc).__name__)
+            if self._stopping.is_set():
+                return
+            self._ping_restarts += 1
+            log.warning(
+                "Self-ping loop stopped unexpectedly; restarting in %.0fs",
+                _SELF_PING_RESTART_DELAY,
+            )
+            try:
+                await asyncio.sleep(_SELF_PING_RESTART_DELAY)
+            except asyncio.CancelledError:
+                return
 
     async def _self_ping_loop(self) -> None:
         try:
@@ -255,17 +414,35 @@ class TelegramRuntime:
         except asyncio.CancelledError:
             return
         timeout = ClientTimeout(total=10)
-        ping_url = getattr(self, "_ping_url", self.settings.ping_url)
-        async with ClientSession(timeout=timeout) as session:
-            while not self._stopping.is_set():
-                try:
-                    async with session.get(ping_url) as response:
-                        log.info("Self-ping returned HTTP %d", response.status)
-                except asyncio.CancelledError:
-                    return
-                except Exception as exc:
-                    log.warning("Self-ping failed: %s", type(exc).__name__)
-                try:
-                    await asyncio.sleep(self.settings.self_ping_interval)
-                except asyncio.CancelledError:
-                    return
+        try:
+            async with ClientSession(timeout=timeout) as session:
+                while not self._stopping.is_set():
+                    self._ping_attempts += 1
+                    self._last_ping_at = time.time()
+                    try:
+                        async with session.get(self._ping_url) as response:
+                            self._last_ping_status = response.status
+                            if 200 <= response.status < 400:
+                                self._ping_successes += 1
+                                self._last_ping_error = ""
+                            else:
+                                self._ping_failures += 1
+                                self._last_ping_error = f"HTTP {response.status}"
+                            log.info("Self-ping returned HTTP %d", response.status)
+                    except asyncio.CancelledError:
+                        return
+                    except Exception as exc:
+                        self._ping_failures += 1
+                        self._last_ping_error = type(exc).__name__
+                        log.warning("Self-ping failed: %s", type(exc).__name__)
+                    try:
+                        await asyncio.sleep(self.settings.self_ping_interval)
+                    except asyncio.CancelledError:
+                        return
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            # Session creation or another unexpected failure: let the supervisor
+            # restart the loop and record the reason in /health.
+            self._last_ping_error = f"loop: {type(exc).__name__}"
+            raise

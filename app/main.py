@@ -66,15 +66,34 @@ def create_app(
 
     @app.get("/health")
     async def health(request: Request):
+        """Liveness endpoint used by Render's health check.
+
+        This must stay cheap and must not fail because Telegram is temporarily
+        unavailable; otherwise Render would restart the instance in a loop.
+        Detailed state is reported in the response body.
+        """
         instance = getattr(request.app.state, "runtime", None)
         if instance is None or not getattr(instance, "ready", False):
             return JSONResponse(
                 {"status": "unavailable", "service": APP_NAME},
                 status_code=503,
             )
-        # When webhook auto-set is enabled, require webhook registration for readiness.
-        # This prevents the service from reporting healthy while the webhook is still
-        # being registered or has failed permanently.
+        return JSONResponse(instance.health(), status_code=200)
+
+    @app.get("/ready")
+    async def ready(request: Request):
+        """Readiness endpoint for monitoring and deploy gates.
+
+        When webhook auto-set is enabled, the bot is not ready until Telegram
+        has accepted the webhook. This is intentionally separate from /health
+        so a webhook outage cannot put Render into a restart loop.
+        """
+        instance = getattr(request.app.state, "runtime", None)
+        if instance is None or not getattr(instance, "ready", False):
+            return JSONResponse(
+                {"status": "unavailable", "service": APP_NAME},
+                status_code=503,
+            )
         settings = getattr(request.app.state, "settings", None)
         if settings and settings.webhook_auto_set and not instance.webhook_registered:
             return JSONResponse(
@@ -85,7 +104,9 @@ def create_app(
                 },
                 status_code=503,
             )
-        return JSONResponse(instance.health(), status_code=200)
+        payload = instance.health()
+        payload["status"] = "ready"
+        return JSONResponse(payload, status_code=200)
 
     @app.post(settings.webhook_path)
     async def telegram_webhook(request: Request):

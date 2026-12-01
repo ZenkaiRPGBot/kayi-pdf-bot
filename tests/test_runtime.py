@@ -169,6 +169,49 @@ async def test_runtime_registers_webhook(monkeypatch, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_webhook_audit_restores_readiness_after_lost_repair(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("app.runtime._WEBHOOK_CHECK_INTERVAL", 0)
+    settings = Settings(
+        bot_token="123:test",
+        webhook_secret="secret",
+        public_base_url="https://kayi.example",
+        temp_root=tmp_path / "runtime",
+        webhook_auto_set=True,
+    )
+    expected = settings.webhook_url
+    info = SimpleNamespace(url="https://drifted.example/telegram/webhook", last_error_message=None)
+    state = {"set_calls": 0, "audits": 0, "runtime": None}
+
+    class AuditBot:
+        async def set_webhook(self, **kwargs):
+            state["set_calls"] += 1
+            if state["set_calls"] >= 2:
+                # Telegram applied the repair but the response was lost.
+                info.url = expected
+                raise RuntimeError("response lost")
+            return True
+
+        async def get_webhook_info(self):
+            state["audits"] += 1
+            if state["audits"] >= 2:
+                state["runtime"]._stopping.set()
+            return info
+
+    fake = SimpleNamespace(
+        settings=settings,
+        bot=AuditBot(),
+        webhook_registered=False,
+        _webhook_last_checked_at=None,
+        _webhook_last_error="",
+        _stopping=asyncio.Event(),
+    )
+    state["runtime"] = fake
+    await TelegramRuntime._webhook_maintenance_loop(fake)
+    assert state["set_calls"] == 2
+    assert fake.webhook_registered is True
+
+
+@pytest.mark.asyncio
 async def test_runtime_without_public_url_skips_registration(monkeypatch, tmp_path) -> None:
     settings = Settings(
         bot_token="123:test",

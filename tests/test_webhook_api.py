@@ -97,13 +97,17 @@ def test_health_requires_webhook_registration_when_auto_set(tmp_path: Path) -> N
     runtime = FakeRuntime()
     runtime.webhook_registered = False
     with make_client(settings, runtime) as client:
-        pending = client.get("/health")
+        # Liveness stays 200 so Render does not restart during a Telegram outage.
+        health = client.get("/health")
+        assert health.status_code == 200
+        # Readiness reports the pending webhook for external monitoring.
+        pending = client.get("/ready")
         assert pending.status_code == 503
         assert pending.json()["reason"] == "webhook_registration_pending"
         runtime.webhook_registered = True
-        ready = client.get("/health")
+        ready = client.get("/ready")
         assert ready.status_code == 200
-        assert ready.json()["status"] == "ok"
+        assert ready.json()["status"] == "ready"
 
 
 def test_health_ignores_webhook_state_when_auto_set_disabled(tmp_path: Path) -> None:
@@ -118,6 +122,7 @@ def test_health_ignores_webhook_state_when_auto_set_disabled(tmp_path: Path) -> 
     with make_client(settings, runtime) as client:
         response = client.get("/health")
         assert response.status_code == 200
+        assert client.get("/ready").status_code == 200
 
 
 def test_webhook_rejects_missing_or_wrong_secret(api_settings) -> None:
