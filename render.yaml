@@ -48,7 +48,7 @@ services:
       - key: ENABLE_SELF_PING
         value: "true"
       - key: PING_URL
-        value: https://kayi-pdf-bot.onrender.com/ping
+        value: https://kayi-pdf-bot.onrender.com/health
       - key: SELF_PING_INITIAL_DELAY
         value: "60"
       - key: SELF_PING_INTERVAL
