@@ -86,6 +86,40 @@ def test_health_unavailable_before_runtime_is_ready(api_settings) -> None:
         assert runtime.health_calls == 0
 
 
+def test_health_requires_webhook_registration_when_auto_set(tmp_path: Path) -> None:
+    settings = Settings(
+        bot_token="123:test",
+        webhook_secret=SECRET,
+        webhook_auto_set=True,
+        public_base_url="https://example.test",
+        temp_root=tmp_path / "temp",
+    )
+    runtime = FakeRuntime()
+    runtime.webhook_registered = False
+    with make_client(settings, runtime) as client:
+        pending = client.get("/health")
+        assert pending.status_code == 503
+        assert pending.json()["reason"] == "webhook_registration_pending"
+        runtime.webhook_registered = True
+        ready = client.get("/health")
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ok"
+
+
+def test_health_ignores_webhook_state_when_auto_set_disabled(tmp_path: Path) -> None:
+    settings = Settings(
+        bot_token="123:test",
+        webhook_secret=SECRET,
+        webhook_auto_set=False,
+        temp_root=tmp_path / "temp",
+    )
+    runtime = FakeRuntime()
+    runtime.webhook_registered = False
+    with make_client(settings, runtime) as client:
+        response = client.get("/health")
+        assert response.status_code == 200
+
+
 def test_webhook_rejects_missing_or_wrong_secret(api_settings) -> None:
     runtime = FakeRuntime()
     with make_client(api_settings, runtime) as client:
