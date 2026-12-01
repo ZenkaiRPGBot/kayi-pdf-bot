@@ -1,4 +1,4 @@
-# Reliability & Render Free Tier Notes
+﻿# Reliability & Render Free Tier Notes
 
 ## Current findings (evidence-based)
 
@@ -70,7 +70,7 @@ Source: <https://render.com/docs/free>
 - Each **workspace** gets **750 free instance hours per calendar month**. The
   allowance is per workspace; the two bots are in different workspaces, so they
   do not share it.
-- An always-on service consumes roughly 720–744 hours per month, so a single
+- An always-on service consumes roughly 720â€“744 hours per month, so a single
   service plus deploys/restarts can approach its own workspace's cap.
 - Free instances have **512 MB RAM**, a fractional CPU, **no persistent disk**,
   and **may be restarted at any time**. Render states free instances are not for
@@ -113,7 +113,7 @@ Source: <https://render.com/docs/free>
    `workflow` scope (or recreate the schedule in the Actions UI), then confirm
    **Keep Render service awake** is succeeding. Scheduled workflows are disabled
    automatically after 60 days without repository activity.
-5. Check **Billing → Included usage** for the workspace's remaining hours.
+5. Check **Billing â†’ Included usage** for the workspace's remaining hours.
 6. If hours are tight, keep only the more important service externally pinged
    and let the other sleep. The fix does not depend on both being awake.
 
@@ -121,7 +121,7 @@ Source: <https://render.com/docs/free>
 
 - Keep the GitHub Actions keep-alive running. Requests have no separate
   instance-hour charge, but keeping an otherwise idle service awake does
-  increase usage toward continuous operation (~720–744 h/month) because Render
+  increase usage toward continuous operation (~720â€“744 h/month) because Render
   counts running time and excludes spun-down time. Stay within the workspace's
   own 750 h allowance.
 - An always-free VM (for example Oracle Cloud Always Free) or an existing
@@ -129,3 +129,11 @@ Source: <https://render.com/docs/free>
   spin-down, at the cost of maintenance.
 - Render Starter ($7/month per service) removes spin-down; this requires owner
   approval and is intentionally not enabled here.
+
+## Intelligent restart notifications
+
+Kayi Arena-style branded HTML restart card: bold-serif + small-caps typography, `WHAT'S NEW` blockquote, `SECTION_SEPARATOR` = `──────── ✦ ────────`, ◆ bullets, 🟢 Operational / 🟡 Degraded, `⚙️ <code>commit</code> · <i>IST timestamp</i>`. Recipients: `OWNER_ID` + `LOG_CHANNEL_ID`. Per-process dedup + persisted `last_announced_build`/`last_announced_release_id`; no notify before app init + webhook recovery; failed delivery retries and does not mark announced; no new updates => `◆ No new updates in this restart.`. Versioned manifest `data/release_notes.json`; skipped releases aggregated; no runtime AI or GitHub API. `RESTART_STATE_PATH`.
+
+**Duplicate /restart**: durable `claim_restart_update` (`RESTART_DEDUP_PATH`; default tmp). A redelivered same chat/message update is ignored.
+
+**Render durability limitation**: PDF Bot has no built-in durable stream DB. On free Render, local `restart_state.json`/`restart_dedup.json` in `temp_root` are ephemeral. Set `RESTART_STATE_PATH`/`RESTART_DEDUP_PATH` to a persistent disk for guaranteed cross-restart durability; otherwise best effort. Kayi File to Link additionally snapshots restart state in `stream.db`. No paid infrastructure is required for normal restart notifications; persistent disk is optional.

@@ -280,7 +280,20 @@ class TelegramRuntime:
 
     async def _notify_restart(self) -> None:
         try:
-            await self.restart_notifier.notify_once()
+            # Announce operational status only after successful application
+            # initialization and recovery: app ready, not stopping, and (when
+            # auto-setting) Telegram webhook registration has succeeded.
+            if not self.ready or self._stopping.is_set():
+                return
+            if self.settings.webhook_auto_set and self.settings.public_base_url:
+                for _ in range(120):
+                    if self.webhook_registered or self._stopping.is_set():
+                        break
+                    await asyncio.sleep(0.5)
+                if not self.webhook_registered:
+                    log.warning("Restart notification deferred: webhook not registered yet")
+                    return
+            await self.restart_notifier.notify_once(recovery_errors=0)
         except asyncio.CancelledError:
             raise
         except Exception:

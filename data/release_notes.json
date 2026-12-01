@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "release_id": "2026.12.01-kayi-pdf-restart-notifications",
+      "date": "2026-12-01",
+      "build": "",
+      "commits": [],
+      "title": "Intelligent Restart Notifications",
+      "notes": [
+        "Kayi Arena-style restart notifications with release-note diffs",
+        "Versioned release-notes manifest and persistent last-announced tracking",
+        "Operational/Degraded status after initialization and recovery"
+      ]
+    },
+    {
+      "release_id": "2026.12.01-kayi-pdf-restart-reliability",
+      "date": "2026-12-01",
+      "build": "",
+      "commits": [],
+      "title": "Restart reliability",
+      "notes": [
+        "Safe idempotent duplicate /restart handling",
+        "Graceful shutdown and durable restart-state hooks",
+        "Retained webhook readiness and supervised self-ping"
+      ]
+    },
+    {
+      "release_id": "2026.12.01-kayi-pdf-keepalive",
+      "date": "2026-12-01",
+      "build": "",
+      "commits": [],
+      "title": "External keep-alive",
+      "notes": [
+        "External GitHub Actions keep-alive template for separate Render workspace"
+      ]
+    }
+  ]
+}

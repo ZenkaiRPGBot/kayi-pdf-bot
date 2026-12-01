@@ -54,10 +54,10 @@ async def test_notification_uses_branded_layout_and_both_recipients(
 
     assert [entry["chat_id"] for entry in bot.sent] == [111, -100123]
     text = bot.sent[0]["text"]
-    assert text.startswith("<b>Kayi PDF Online 🟢</b>")
-    assert "<b>Status:</b> Running smoothly" in text
-    assert "<b>Note:</b> Added numbered image selector Fixed &lt;preview&gt; reuse" in text
-    assert "<b>Time:</b> <code>06:45 AM IST · Nov 25</code>" in text
+    assert text.startswith("⚔️ <b>𝐊𝐀𝐘𝐈 𝐏𝐃𝐅</b>")
+    assert "🟢 ʙᴏᴛ ʀᴇsᴛᴀʀᴛᴇᴅ · <b>Operational</b>" in text
+    assert "◆ Added numbered image selector Fixed &lt;preview&gt; reuse" in text
+    assert "⚙️ <code>abc123</code>" in text
     assert "Changes in this Update" not in text
     assert bot.sent[0]["parse_mode"] == "HTML"
     assert not (tmp_path / "restart_reason.txt").exists()
@@ -78,13 +78,13 @@ async def test_notification_without_reason_omits_git_commit_noise(
 
     assert await notifier.notify_once() is True
     text = bot.sent[0]["text"]
-    assert "<b>Status:</b> Running smoothly" in text
+    assert "<b>Operational</b>" in text
+    assert "◆ Release metadata unavailable for this build." in text
     assert "<b>Note:</b>" not in text
-    assert "<b>Time:</b> <code>06:45 AM IST · Nov 25</code>" in text
 
 
 @pytest.mark.asyncio
-async def test_same_commit_is_suppressed_across_processes(monkeypatch, tmp_path) -> None:
+async def test_same_commit_shows_no_new_updates_and_not_reannounced(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(restart_module, "current_commit", lambda root=None: "abc123")
     (tmp_path / "state.json").write_text(
         '{"last_notified_commit": "abc123"}', encoding="utf-8"
@@ -92,8 +92,11 @@ async def test_same_commit_is_suppressed_across_processes(monkeypatch, tmp_path)
     bot = FakeBot()
     notifier = make_notifier(tmp_path, bot)
 
+    assert await notifier.notify_once() is True
+    text = bot.sent[0]["text"]
+    assert "◆ No new updates in this restart." in text
+    # A second startup hook in the same process is duplicate-suppressed.
     assert await notifier.notify_once() is False
-    assert bot.sent == []
 
 
 @pytest.mark.asyncio

@@ -21,6 +21,7 @@ from aiogram.types import (
 
 from app.config import BRAND_NAME, Settings
 from app.services.jobs import JobManager
+from app.services.restart_dedup import claim_restart_update
 from app.services.restart import (
     MODE_DEPLOY,
     clear_restart_reason,
@@ -305,6 +306,13 @@ async def restart_handler(
     user_id = message.from_user.id if message.from_user else None
     if not is_owner(user_id, settings):
         await message.reply("Access restricted to bot owner.")
+        return
+
+    # Safe idempotent /restart: a redelivered Telegram update already processed
+    # must not trigger another deploy/restart.
+    chat_id = message.chat.id if message.chat else 0
+    update_key = f"restart:{chat_id}:{message.message_id}"
+    if not claim_restart_update(update_key, settings.temp_root / "restart_dedup.json"):
         return
 
     mode = restart_mode()
