@@ -2,7 +2,7 @@
 
 A production-style Telegram PDF utility bot built with **aiogram 3**, **FastAPI**, **pypdf**, **Pillow**, and **img2pdf**. It runs on a Telegram webhook, works with in-memory state, and is designed to fit a small Render Free instance without Redis, a database, Celery, or paid APIs.
 
-> **Status:** the source is implemented, verified locally, and published at [ZenkaiRPGBot/kayi-pdf-bot](https://github.com/ZenkaiRPGBot/kayi-pdf-bot). A Render service builds successfully; live startup and Telegram smoke testing are still pending (see [Render deployment](#render-deployment)). The test suite currently reports **378 passed** (see [Tests](#tests)).
+> **Status:** the source is implemented, verified locally, and published at [ZenkaiRPGBot/kayi-pdf-bot](https://github.com/ZenkaiRPGBot/kayi-pdf-bot). A Render service builds successfully; live startup and Telegram smoke testing are still pending (see [Render deployment](#render-deployment)). The test suite currently reports **390 passed** (see [Tests](#tests)).
 
 ---
 
@@ -406,7 +406,7 @@ Run with the project interpreter:
 Verified result in this workspace:
 
 ```text
-378 passed, 1 warning
+390 passed, 1 warning
 ```
 
 The single warning is a `StarletteDeprecationWarning` from FastAPI/Starlette suggesting `httpx2` for `TestClient`; it does not affect the application or test outcomes.
